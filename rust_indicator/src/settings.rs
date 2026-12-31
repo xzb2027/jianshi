@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
     GetCursorPos, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, IsWindow, IsWindowVisible,
     LoadCursorW, MessageBoxW, PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, BM_CLICK, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
     BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
     CB_SETCURSEL, CREATESTRUCTW, ES_AUTOHSCROLL, GWLP_USERDATA, HMENU, IDC_ARROW, MB_ICONWARNING,
     MB_OK, MB_YESNO, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNORMAL,
@@ -91,13 +91,17 @@ const ID_CANCEL: i32 = 351;
 const ID_SAVE: i32 = 352;
 const ID_STATUS: i32 = 353;
 const ID_CONFIG_PATH: i32 = 354;
+const ID_OPEN_CONFIG: i32 = 355;
 const ID_TAB_BASE: i32 = 360; // 360..362
+const ID_LABEL_TOGGLE_BASE: i32 = 1000; // 1000 + 勾选框控件 ID：点击文字等价于点击勾选框
 const IDCANCEL: i32 = 2;
+const SS_NOTIFY_STYLE: WINDOW_STYLE = WINDOW_STYLE(0x0100);
 
 const SIZE_VALUES: [f32; 8] = [4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 16.0];
 const HEIGHT_VALUES: [f32; 8] = [0.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0];
 const OVERLAP_VALUES: [f32; 8] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0];
 const OPACITY_VALUES: [u32; 8] = [100, 90, 80, 70, 60, 50, 40, 30];
+const OPACITY_OFF_INDEX: usize = OPACITY_VALUES.len();
 const LOG_LEVEL_KEYS: [&str; 6] = ["off", "error", "warn", "info", "debug", "trace"];
 const LOG_LEVEL_LABELS: [&str; 6] = [
     "关闭 (off)",
@@ -530,19 +534,28 @@ impl SettingsState {
         let colors = group.colors();
         for (i, state) in [InputState::Zh, InputState::En, InputState::Caps].into_iter().enumerate() {
             let c = colors[i];
-            let text = format!("颜色  {}", config::format_rgb_hex(c));
+            let off = c == 0;
+            let text = if off {
+                "颜色  已关闭".to_string()
+            } else {
+                format!("颜色  {}", config::format_rgb_hex(c))
+            };
             unsafe {
                 set_text(self.controls.colors[i], &text);
                 let shape = self.cfg.state_shape(state);
                 let shape_idx = CaretShape::ALL.iter().position(|s| *s == shape).unwrap_or(0);
                 let _ = SendMessageW(self.controls.shapes[i], CB_SETCURSEL, WPARAM(shape_idx), LPARAM(0));
-                let alpha_pct = if c == 0 { 100 } else { (((c >> 24) & 0xFF) * 100 / 255).max(1) as u32 };
-                let op_idx = OPACITY_VALUES
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, v)| (**v as i32 - alpha_pct as i32).abs())
-                    .map(|(idx, _)| idx)
-                    .unwrap_or(0);
+                let op_idx = if off {
+                    OPACITY_OFF_INDEX
+                } else {
+                    let alpha_pct = (((c >> 24) & 0xFF) * 100 / 255).max(1) as u32;
+                    OPACITY_VALUES
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, v)| (**v as i32 - alpha_pct as i32).abs())
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(0)
+                };
                 let _ = SendMessageW(self.controls.opacities[i], CB_SETCURSEL, WPARAM(op_idx), LPARAM(0));
             }
         }
@@ -900,6 +913,19 @@ fn choose_color(owner: HWND, current_argb: u32, custom: &mut [COLORREF; 16]) -> 
     Some((alpha << 24) | (r << 16) | (g << 8) | b)
 }
 
+fn checkbox_by_id(c: &Controls, id: i32) -> Option<HWND> {
+    match id {
+        ID_ENABLE => Some(c.enable),
+        ID_RING => Some(c.ring),
+        ID_BOTH => Some(c.both),
+        ID_EDITABLE => Some(c.editable),
+        ID_FULLSCREEN => Some(c.fullscreen),
+        ID_AUTOSTART => Some(c.autostart),
+        ID_HIDE_TRAY => Some(c.hide_tray),
+        _ => None,
+    }
+}
+
 unsafe fn command(hwnd: HWND, id: i32, code: u32) {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut SettingsState;
     if ptr.is_null() {
@@ -910,6 +936,17 @@ unsafe fn command(hwnd: HWND, id: i32, code: u32) {
         return;
     }
     let ctl = state.controls;
+    // 勾选框的说明文字也可点击：把点击转发为勾选框的 BM_CLICK，走同一套状态更新逻辑。
+    if id > ID_LABEL_TOGGLE_BASE {
+        if code == 0 {
+            if let Some(cb) = checkbox_by_id(&ctl, id - ID_LABEL_TOGGLE_BASE) {
+                unsafe {
+                    let _ = SendMessageW(cb, BM_CLICK, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        return;
+    }
     if let Some(tab) = tab_index(id) {
         if code == BN_CLICKED {
             unsafe { state.switch_tab(tab) };
@@ -938,9 +975,17 @@ unsafe fn command(hwnd: HWND, id: i32, code: u32) {
         unsafe { state.load_group_controls() };
     } else if let Some(idx) = state_index(id, ID_COLOR_BASE) {
         if code == BN_CLICKED {
-            let group = if state.edit_group_dark { &mut state.cfg.colors.dark } else { &mut state.cfg.colors.light };
+            let edit_dark = state.edit_group_dark;
+            let group = if edit_dark { &mut state.cfg.colors.dark } else { &mut state.cfg.colors.light };
             let mut colors = group.colors();
-            if let Some(picked) = choose_color(hwnd, colors[idx], &mut state.cust_colors) {
+            let seed = if colors[idx] == 0 {
+                // 关闭状态下点颜色按钮：以默认方案对应状态的颜色作为起点重新启用，而不是一律蓝色。
+                let scheme = &config::SCHEMES[0];
+                if edit_dark { scheme.dark[idx] } else { scheme.light[idx] }
+            } else {
+                colors[idx]
+            };
+            if let Some(picked) = choose_color(hwnd, seed, &mut state.cust_colors) {
                 colors[idx] = picked;
                 group.set_colors(colors);
                 unsafe { state.load_group_controls() };
@@ -961,18 +1006,34 @@ unsafe fn command(hwnd: HWND, id: i32, code: u32) {
         }
     } else if let Some(idx) = state_index(id, ID_OPAC_BASE) {
         if code == CBN_SELCHANGE {
-            let pct = OPACITY_VALUES[combo_selected(ctl.opacities[idx]).min(OPACITY_VALUES.len() - 1)];
-            let alpha = (pct * 255 / 100).clamp(1, 255);
-            let group = if state.edit_group_dark { &mut state.cfg.colors.dark } else { &mut state.cfg.colors.light };
+            let sel = combo_selected(ctl.opacities[idx]).min(OPACITY_OFF_INDEX);
+            let edit_dark = state.edit_group_dark;
+            let group = if edit_dark { &mut state.cfg.colors.dark } else { &mut state.cfg.colors.light };
             let mut colors = group.colors();
-            // off（0）表示该状态不显示；调不透明度不应把它变成半透明黑色，保持 off 不变。
-            if colors[idx] != 0 {
-                let rgb_part = colors[idx] & 0x00FF_FFFF;
-                colors[idx] = (alpha << 24) | rgb_part;
+            if sel == OPACITY_OFF_INDEX {
+                if colors[idx] != 0 {
+                    colors[idx] = 0;
+                    group.set_colors(colors);
+                    unsafe { state.load_group_controls() };
+                    state.mark_changed();
+                    state.set_status("已关闭该状态，点击“保存”后生效");
+                }
+            } else {
+                let pct = OPACITY_VALUES[sel];
+                let alpha = (pct * 255 / 100).clamp(1, 255);
+                if colors[idx] == 0 {
+                    // 从“关闭”改回任意透明度：用默认方案对应状态的颜色重新启用。
+                    let scheme = &config::SCHEMES[0];
+                    let base = if edit_dark { scheme.dark[idx] } else { scheme.light[idx] };
+                    colors[idx] = (alpha << 24) | (base & 0x00FF_FFFF);
+                } else {
+                    let rgb_part = colors[idx] & 0x00FF_FFFF;
+                    colors[idx] = (alpha << 24) | rgb_part;
+                }
                 group.set_colors(colors);
+                unsafe { state.load_group_controls() };
+                state.mark_changed();
             }
-            unsafe { state.load_group_controls() };
-            state.mark_changed();
         }
     } else if id == ID_RING && code == BN_CLICKED {
         state.cfg.states.caps.ring = unsafe { is_checked(ctl.ring) };
@@ -1036,6 +1097,13 @@ unsafe fn command(hwnd: HWND, id: i32, code: u32) {
     } else if id == ID_HIDE_TRAY && code == BN_CLICKED {
         state.cfg.general.hide_tray_icon = unsafe { is_checked(ctl.hide_tray) };
         state.mark_changed();
+    } else if id == ID_OPEN_CONFIG && code == BN_CLICKED {
+        let path = config::config_path();
+        if path.exists() {
+            crate::win_ctx::shell_open(&path);
+        } else {
+            state.set_status("配置文件尚未生成，点击“保存”后会自动创建");
+        }
     } else if id == ID_RESET && code == BN_CLICKED {
         unsafe { state.reset_draft() };
     } else if (id == ID_CANCEL && code == BN_CLICKED) || id == IDCANCEL {
@@ -1231,6 +1299,22 @@ impl Builder {
     unsafe fn label(&self, text: &str, x: i32, y: i32, w: i32, h: i32, id: i32) -> HWND {
         unsafe { self.create(w!("STATIC"), text, WS_CHILD | WS_VISIBLE, WINDOW_EX_STYLE(0), id, x, y, w, h) }
     }
+    unsafe fn toggle_label(&self, text: &str, x: i32, y: i32, w: i32, h: i32, target_id: i32) -> HWND {
+        // 静态文字加 SS_NOTIFY 后可以接收点击，点击时转发为对应勾选框的 BM_CLICK。
+        unsafe {
+            self.create(
+                w!("STATIC"),
+                text,
+                WS_CHILD | WS_VISIBLE | SS_NOTIFY_STYLE,
+                WINDOW_EX_STYLE(0),
+                ID_LABEL_TOGGLE_BASE + target_id,
+                x,
+                y,
+                w,
+                h,
+            )
+        }
+    }
     unsafe fn checkbox(&self, x: i32, y: i32, id: i32) -> HWND {
         // 勾选框本体不带文字；说明文字用独立 STATIC 绘制，确保深色主题下文字可读
         unsafe { self.create(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), WINDOW_EX_STYLE(0), id, x, y, 20, 24) }
@@ -1277,7 +1361,8 @@ fn create_controls(state: &mut SettingsState) -> Result<(), ()> {
         layout: RefCell::new(Vec::new()),
     };
     let shape_labels: Vec<&str> = CaretShape::ALL.iter().map(|s| s.label_zh()).collect();
-    let opac_labels: Vec<String> = OPACITY_VALUES.iter().map(|v| format!("{v}%")).collect();
+    let mut opac_labels: Vec<String> = OPACITY_VALUES.iter().map(|v| format!("{v}%")).collect();
+    opac_labels.push("关闭".to_string());
     let opac_refs: Vec<&str> = opac_labels.iter().map(String::as_str).collect();
     let size_labels: Vec<String> = SIZE_VALUES.iter().map(|v| format!("{v:.0}px")).collect();
     let size_refs: Vec<&str> = size_labels.iter().map(String::as_str).collect();
@@ -1315,25 +1400,25 @@ fn create_controls(state: &mut SettingsState) -> Result<(), ()> {
         push(TAB_COMMON, b.label("常用开关", 16, 304, 120, 20, 0));
 
         c.enable = b.checkbox(16, 330, ID_ENABLE);
-        let enable_label = b.label("启用简示（总开关）", 44, 332, 190, 20, 0);
+        let enable_label = b.toggle_label("启用简示（总开关）", 44, 332, 190, 20, ID_ENABLE);
         push(TAB_COMMON, c.enable);
         push(TAB_COMMON, enable_label);
         c.autostart = b.checkbox(350, 330, ID_AUTOSTART);
-        let autostart_label = b.label("开机自启", 378, 332, 180, 20, 0);
+        let autostart_label = b.toggle_label("开机自启", 378, 332, 180, 20, ID_AUTOSTART);
         push(TAB_COMMON, c.autostart);
         push(TAB_COMMON, autostart_label);
 
         c.editable = b.checkbox(16, 366, ID_EDITABLE);
-        let editable_label = b.label("只在可编辑输入框显示（推荐）", 44, 368, 270, 20, 0);
+        let editable_label = b.toggle_label("只在可编辑输入框显示（推荐）", 44, 368, 270, 20, ID_EDITABLE);
         push(TAB_COMMON, c.editable);
         push(TAB_COMMON, editable_label);
         c.hide_tray = b.checkbox(350, 366, ID_HIDE_TRAY);
-        let hide_tray_label = b.label("隐藏托盘图标", 378, 368, 180, 20, 0);
+        let hide_tray_label = b.toggle_label("隐藏托盘图标", 378, 368, 180, 20, ID_HIDE_TRAY);
         push(TAB_COMMON, c.hide_tray);
         push(TAB_COMMON, hide_tray_label);
 
         c.fullscreen = b.checkbox(16, 402, ID_FULLSCREEN);
-        let fullscreen_label = b.label("全屏/演示时隐藏", 44, 404, 240, 20, 0);
+        let fullscreen_label = b.toggle_label("全屏/演示时隐藏", 44, 404, 240, 20, ID_FULLSCREEN);
         push(TAB_COMMON, c.fullscreen);
         push(TAB_COMMON, fullscreen_label);
 
@@ -1342,7 +1427,7 @@ fn create_controls(state: &mut SettingsState) -> Result<(), ()> {
         c.group_light = b.button("● 浅色背景", 16, 174, 132, 26, ID_GROUP_LIGHT);
         c.group_dark = b.button("深色背景", 156, 174, 132, 26, ID_GROUP_DARK);
         c.ring = b.checkbox(350, 175, ID_RING);
-        let ring_label = b.label("大写叠加聚焦环", 378, 178, 180, 20, 0);
+        let ring_label = b.toggle_label("大写叠加聚焦环", 378, 178, 180, 20, ID_RING);
         push(TAB_LOOK, c.group_light);
         push(TAB_LOOK, c.group_dark);
         push(TAB_LOOK, c.ring);
@@ -1385,7 +1470,7 @@ fn create_controls(state: &mut SettingsState) -> Result<(), ()> {
         push(TAB_LOOK, c.offy);
         push(TAB_LOOK, b.label("像素（可为负）", 286, edit_y + 3, 110, 20, 0));
         c.both = b.checkbox(412, edit_y, ID_BOTH);
-        let both_label = b.label("上方同时显示", 440, edit_y + 3, 140, 20, 0);
+        let both_label = b.toggle_label("上方同时显示", 440, edit_y + 3, 140, 20, ID_BOTH);
         push(TAB_LOOK, c.both);
         push(TAB_LOOK, both_label);
         push(TAB_LOOK, b.label("提示：重叠会让指示标向光标内收，从而缩短整条指示线的长度。", 16, 414, 668, 20, 0));
@@ -1411,8 +1496,10 @@ fn create_controls(state: &mut SettingsState) -> Result<(), ()> {
         push(TAB_ADVANCED, b.label("排查问题时可临时选「调试」，平时保持「关闭」", 322, 348, 362, 20, 0));
 
         push(TAB_ADVANCED, b.label("配置文件", 16, 390, 70, 20, 0));
-        c.config_path = b.label("", 96, 390, 588, 20, ID_CONFIG_PATH);
+        c.config_path = b.label("", 96, 390, 488, 20, ID_CONFIG_PATH);
         push(TAB_ADVANCED, c.config_path);
+        let open_config = b.button("打开文件", 592, 386, 92, 26, ID_OPEN_CONFIG);
+        push(TAB_ADVANCED, open_config);
         push(TAB_ADVANCED, b.label(&format!("版本 v{APP_VERSION} · 设置保存后立即生效，无需重启。"), 16, 416, 668, 20, 0));
 
         // 底部固定操作区
