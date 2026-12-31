@@ -48,7 +48,7 @@ jobs:
         run: .\build.ps1
 
       - name: 整理发布资产
-        shell: powershell
+        shell: pwsh
         run: |
           $setup = "dist/简示_v$($env:VER)_安装包.exe"
           $zip = "dist/简示_v$($env:VER)_绿色版.zip"
