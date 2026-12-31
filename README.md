@@ -164,6 +164,10 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -CheckOnly
 ```
 
+## 维护说明
+
+本项目为个人业余项目，无法及时回复反馈，敬请谅解。
+
 ## 许可证
 
 本项目以 MIT 许可发布，详见 [LICENSE](LICENSE)。基于 [HaujetZhao/IME-Indicator](https://github.com/HaujetZhao/IME-Indicator) 精简重构，版权归原作者所有。第三方组件许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
