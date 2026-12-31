@@ -273,7 +273,7 @@ impl UiaEngine {
         let pos = if skip_pos {
             None
         } else if snap.focus_class.eq_ignore_ascii_case("_WwG") {
-            match uia_selection_position(focused.as_ref(), automation) {
+            match uia_selection_position(focused.as_ref(), automation, false) {
                 SelectionLookup::Found(pos) => Some(pos),
                 SelectionLookup::OutOfView => None,
                 SelectionLookup::Unavailable => focused
@@ -285,7 +285,7 @@ impl UiaEngine {
             // Chromium/WebView2/Electron 的 MSAA OBJID_CARET 在长文档滚动后会滞后
             // （只跟着移动一行或停在旧位置），而 UIA TextPattern 选区坐标是准的。
             // 这里必须优先 UIA 选区；且选区明确出视口时直接隐藏，不能再用旧 MSAA 兜底。
-            match uia_selection_position(focused.as_ref(), automation) {
+            match uia_selection_position(focused.as_ref(), automation, true) {
                 SelectionLookup::Found(pos) => Some(pos),
                 SelectionLookup::OutOfView => None,
                 SelectionLookup::Unavailable => msaa_caret_position(snap)
@@ -294,7 +294,7 @@ impl UiaEngine {
         } else if let Some(pos) = msaa_caret_position(snap) {
             Some(pos)
         } else {
-            match uia_selection_position(focused.as_ref(), automation) {
+            match uia_selection_position(focused.as_ref(), automation, false) {
                 SelectionLookup::Found(pos) => Some(pos),
                 SelectionLookup::OutOfView => None,
                 SelectionLookup::Unavailable => {
@@ -539,7 +539,7 @@ impl ScreenRect {
     }
 }
 
-fn is_chromium_focus_class(class: &str) -> bool {
+pub(crate) fn is_chromium_focus_class(class: &str) -> bool {
     class.eq_ignore_ascii_case("Chrome_WidgetWin_0")
         || class.eq_ignore_ascii_case("Chrome_WidgetWin_1")
         || class.eq_ignore_ascii_case("Chrome_RenderWidgetHostHWND")
@@ -561,7 +561,12 @@ fn caret_fits_clip((x, y, h): CaretPos, clip: ScreenRect) -> bool {
 /// 不带视口裁剪：光标滚出编辑区后坐标仍在元素矩形内继续变化。这里先用焦点元素自身
 /// 矩形做基础约束；若元素像长文档一样超出虚拟屏，再向上找到第一层真正裁剪视口的
 /// 祖先（例如 CodeMirror 的 `.cm-scroller`），按交集判断光标是否完整可见。
-fn uia_caret_in_clip(el: &IUIAutomationElement, automation: Option<&IUIAutomation>, pos: CaretPos) -> bool {
+fn uia_caret_in_clip(
+    el: &IUIAutomationElement,
+    automation: Option<&IUIAutomation>,
+    pos: CaretPos,
+    force_clip_walk: bool,
+) -> bool {
     let Ok(elem) = (unsafe { el.CurrentBoundingRectangle() }) else {
         return in_virtual_screen(pos.0, pos.1);
     };
@@ -574,7 +579,9 @@ fn uia_caret_in_clip(el: &IUIAutomationElement, automation: Option<&IUIAutomatio
     let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
     let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
     // 普通输入框的元素矩形就是可见区域，无需遍历父链，避免给常规场景增加 COM 调用。
-    if clip.width() <= vw && clip.height() <= vh {
+    // Chromium/WebView2 的焦点元素矩形是整篇文档高度，中等长度文档也可能不超过虚拟屏，
+    // 因此必须继续向上找真正的滚动视口，不能按元素高度提前放行。
+    if !force_clip_walk && clip.width() <= vw && clip.height() <= vh {
         return true;
     }
     let Some(automation) = automation else {
@@ -616,13 +623,14 @@ fn selection_candidate(
     el: &IUIAutomationElement,
     automation: Option<&IUIAutomation>,
     pos: CaretPos,
+    force_clip_walk: bool,
 ) -> SelectionLookup {
     let (x, y, h) = pos;
     let h = h.max(1);
     if !in_virtual_screen(x, y) || !in_virtual_screen(x, y.saturating_add(h.saturating_sub(1))) {
         return SelectionLookup::OutOfView;
     }
-    if !uia_caret_in_clip(el, automation, (x, y, h)) {
+    if !uia_caret_in_clip(el, automation, (x, y, h), force_clip_walk) {
         return SelectionLookup::OutOfView;
     }
     SelectionLookup::Found((x, y, h))
@@ -631,6 +639,7 @@ fn selection_candidate(
 fn uia_selection_position(
     focused: Option<&IUIAutomationElement>,
     automation: Option<&IUIAutomation>,
+    force_clip_walk: bool,
 ) -> SelectionLookup {
     let Some(el) = focused else {
         return SelectionLookup::Unavailable;
@@ -724,7 +733,12 @@ fn uia_selection_position(
             Err(_) => return SelectionLookup::Unavailable,
         };
         if let Some((l, t, w, h)) = extract_rect(&range, true) {
-            return selection_candidate(el, automation, (l.saturating_add(w), t, h.max(1)));
+            return selection_candidate(
+                el,
+                automation,
+                (l.saturating_add(w), t, h.max(1)),
+                force_clip_walk,
+            );
         }
         if let Ok(forward) = range.Clone() {
             if forward.ExpandToEnclosingUnit(TextUnit_Character).is_ok() {
@@ -737,7 +751,7 @@ fn uia_selection_position(
                         return SelectionLookup::Unavailable;
                     };
                     let x = if diff == 0 { l } else { l.saturating_add(w) };
-                    return selection_candidate(el, automation, (x, t, h.max(1)));
+                    return selection_candidate(el, automation, (x, t, h.max(1)), force_clip_walk);
                 }
             }
         }
@@ -763,7 +777,12 @@ fn uia_selection_position(
         };
         if moved < 0 {
             if let Some((l, t, w, h)) = extract_rect(&backward, true) {
-                return selection_candidate(el, automation, (l.saturating_add(w), t, h.max(1)));
+                return selection_candidate(
+                    el,
+                    automation,
+                    (l.saturating_add(w), t, h.max(1)),
+                    force_clip_walk,
+                );
             }
         }
         SelectionLookup::Unavailable

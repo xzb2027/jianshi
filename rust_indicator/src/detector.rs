@@ -11,9 +11,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetLastInputInfo;
 use windows::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO;
 use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_NOREMOVE};
 
-use crate::caret_detector::{spawn_uia_worker, CaretPos, UiaHandle, UiaRequest, UiaResult};
+use crate::caret_detector::{
+    is_chromium_focus_class, spawn_uia_worker, CaretPos, UiaHandle, UiaRequest, UiaResult,
+};
 use crate::config::InputState;
 use crate::editable::{app_allowed, classify_fast, FastClass};
+use crate::hooks::last_scroll_tick;
 use crate::ime_detector::{ImeDetector, LangCode};
 use crate::overlay::{sample_background_luminance, OverlayGeometry};
 use crate::runtime::{
@@ -31,6 +34,10 @@ const IDLE_THRESHOLD_MS: u64 = 1500;
 const INPUT_ACTIVE_MS: u64 = 600;
 const IME_REFRESH_MS: u64 = 90;
 const UIA_POS_REFRESH_MS: u64 = 24;
+/// Chromium/WebView2 滚动后 UIA 几何坐标（以及 ScrollPattern 百分比）会滞后约
+/// 300–450ms 才刷新；滚轮事件触发滚动时先隐藏，等辅助功能树追上后再按新坐标显示。
+/// 期间保持位置轮询，保证抑制结束时拿到的是滚动后的新坐标。
+const CHROMIUM_SCROLL_SUPPRESS_MS: u64 = 550;
 /// 无输入活动时降低 UIA 位置轮询频率，避免空转消耗 CPU 和辅助功能调用。
 const UIA_POS_REFRESH_IDLE_MS: u64 = 160;
 /// 同一个可编辑焦点内，UIA 请求还没返回时保留上一帧位置的最长时间，
@@ -597,6 +604,16 @@ impl<'a> DetectorState<'a> {
         let input_active = input_idle < INPUT_ACTIVE_MS;
         let click_force = input_active && !self.prev_input_active;
         self.prev_input_active = input_active;
+        let scroll_tick = last_scroll_tick();
+        let scroll_age_ms = if scroll_tick == 0 {
+            u64::MAX
+        } else {
+            unsafe { GetTickCount().wrapping_sub(scroll_tick) as u64 }
+        };
+        // Chromium/WebView2 滚动时 UIA 选区/元素坐标有一段明显滞后，滚轮事件到达后
+        // 立即隐藏，避免指示标停在滚动前的旧位置（包括光标已经滚出视口的情形）。
+        let chromium_scroll = is_chromium_focus_class(&snap.focus_class)
+            && scroll_age_ms < CHROMIUM_SCROLL_SUPPRESS_MS;
         let focus_force = std::mem::take(&mut self.focus_dirty);
         if self.needs_uia {
             let interval = reclassify_interval_ms(self.editable, input_active);
@@ -624,6 +641,7 @@ impl<'a> DetectorState<'a> {
             let stale_pos = self.editable == Some(true)
                 && !self.hard_blocked
                 && !self.password_blocked
+                && !chromium_scroll
                 && snap.caret.is_none()
                 && uia_stale
                 && now.duration_since(self.last_classify_req)
@@ -659,7 +677,7 @@ impl<'a> DetectorState<'a> {
             };
             let pos_interval = if password_poll {
                 UIA_POS_REFRESH_IDLE_MS
-            } else if input_active {
+            } else if input_active || chromium_scroll {
                 UIA_POS_REFRESH_MS
             } else {
                 UIA_POS_REFRESH_IDLE_MS
@@ -683,6 +701,13 @@ impl<'a> DetectorState<'a> {
         } else if !self.ime_ready || self.ime_lang != LangCode::En {
             self.ime_ready = true;
             self.ime_lang = LangCode::En;
+        }
+
+        if chromium_scroll {
+            // UIA 可能在滚动后继续返回旧坐标；先丢弃并隐藏，抑制窗口结束后的新结果才可信。
+            self.uia_pos = None;
+            self.publish_hidden();
+            return FAST_VISIBLE_POLL_MS;
         }
 
         let uia_pos = self.uia_pos.and_then(|(pos, at)| {
