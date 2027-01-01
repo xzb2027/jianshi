@@ -12,11 +12,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO;
 use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_NOREMOVE};
 
 use crate::caret_detector::{
-    is_chromium_focus_class, spawn_uia_worker, CaretPos, UiaHandle, UiaRequest, UiaResult,
+    spawn_uia_worker, CaretPos, UiaHandle, UiaRequest, UiaResult,
 };
 use crate::config::InputState;
 use crate::editable::{app_allowed, classify_fast, FastClass};
-use crate::hooks::last_scroll_tick;
 use crate::ime_detector::{ImeDetector, LangCode};
 use crate::overlay::{sample_background_luminance, OverlayGeometry};
 use crate::runtime::{
@@ -30,14 +29,12 @@ const LANG_CHINESE: u16 = 0x04;
 const FAST_VISIBLE_POLL_MS: u64 = 8;
 const HIDDEN_POLL_MS: u64 = 40;
 const DISABLED_POLL_MS: u64 = 200;
+/// 全屏/演示/游戏时整拍跳过检测，低频确认是否退出全屏。
+const FULLSCREEN_POLL_MS: u64 = 200;
 const IDLE_THRESHOLD_MS: u64 = 1500;
 const INPUT_ACTIVE_MS: u64 = 600;
 const IME_REFRESH_MS: u64 = 90;
 const UIA_POS_REFRESH_MS: u64 = 24;
-/// Chromium/WebView2 滚动后 UIA 几何坐标（以及 ScrollPattern 百分比）会滞后约
-/// 300–450ms 才刷新；滚轮事件触发滚动时先隐藏，等辅助功能树追上后再按新坐标显示。
-/// 期间保持位置轮询，保证抑制结束时拿到的是滚动后的新坐标。
-const CHROMIUM_SCROLL_SUPPRESS_MS: u64 = 550;
 /// 无输入活动时降低 UIA 位置轮询频率，避免空转消耗 CPU 和辅助功能调用。
 const UIA_POS_REFRESH_IDLE_MS: u64 = 160;
 /// 同一个可编辑焦点内，UIA 请求还没返回时保留上一帧位置的最长时间，
@@ -582,6 +579,17 @@ impl<'a> DetectorState<'a> {
             self.publish_hidden();
             return HIDDEN_POLL_MS;
         }
+        if cfg.general.hide_fullscreen && is_fullscreen_window(snap.fore) {
+            // 全屏视频/演示/游戏：在发起 UIA/IME 查询和背景采样之前整拍跳过。
+            // 清空焦点键让退出全屏后按新焦点重新分类（同时递增 generation，丢弃全屏期间
+            // 残留的 UIA/IME 异步结果），避免显示全屏前的旧坐标。
+            self.focus_key = (0, 0, 0);
+            self.uia_pos = None;
+            self.uia_miss_since = None;
+            self.last_valid_pos = None;
+            self.publish_hidden();
+            return FULLSCREEN_POLL_MS;
+        }
         self.drain_workers(snap.langid, now);
         let key = (
             snap.fore.0 as usize,
@@ -604,16 +612,6 @@ impl<'a> DetectorState<'a> {
         let input_active = input_idle < INPUT_ACTIVE_MS;
         let click_force = input_active && !self.prev_input_active;
         self.prev_input_active = input_active;
-        let scroll_tick = last_scroll_tick();
-        let scroll_age_ms = if scroll_tick == 0 {
-            u64::MAX
-        } else {
-            unsafe { GetTickCount().wrapping_sub(scroll_tick) as u64 }
-        };
-        // Chromium/WebView2 滚动时 UIA 选区/元素坐标有一段明显滞后，滚轮事件到达后
-        // 立即隐藏，避免指示标停在滚动前的旧位置（包括光标已经滚出视口的情形）。
-        let chromium_scroll = is_chromium_focus_class(&snap.focus_class)
-            && scroll_age_ms < CHROMIUM_SCROLL_SUPPRESS_MS;
         let focus_force = std::mem::take(&mut self.focus_dirty);
         if self.needs_uia {
             let interval = reclassify_interval_ms(self.editable, input_active);
@@ -641,7 +639,6 @@ impl<'a> DetectorState<'a> {
             let stale_pos = self.editable == Some(true)
                 && !self.hard_blocked
                 && !self.password_blocked
-                && !chromium_scroll
                 && snap.caret.is_none()
                 && uia_stale
                 && now.duration_since(self.last_classify_req)
@@ -677,7 +674,7 @@ impl<'a> DetectorState<'a> {
             };
             let pos_interval = if password_poll {
                 UIA_POS_REFRESH_IDLE_MS
-            } else if input_active || chromium_scroll {
+            } else if input_active {
                 UIA_POS_REFRESH_MS
             } else {
                 UIA_POS_REFRESH_IDLE_MS
@@ -703,13 +700,6 @@ impl<'a> DetectorState<'a> {
             self.ime_lang = LangCode::En;
         }
 
-        if chromium_scroll {
-            // UIA 可能在滚动后继续返回旧坐标；先丢弃并隐藏，抑制窗口结束后的新结果才可信。
-            self.uia_pos = None;
-            self.publish_hidden();
-            return FAST_VISIBLE_POLL_MS;
-        }
-
         let uia_pos = self.uia_pos.and_then(|(pos, at)| {
             let max_age = if word { 200 } else { 280 };
             (at.elapsed() <= Duration::from_millis(max_age)).then_some(pos)
@@ -717,7 +707,6 @@ impl<'a> DetectorState<'a> {
         let fresh_pos = if word { uia_pos.or(snap.caret) } else { snap.caret.or(uia_pos) };
 
         let app_ok = app_allowed(&snap, &cfg);
-        let fullscreen = cfg.general.hide_fullscreen && is_fullscreen_window(snap.fore);
         let hard_blocked = self.hard_blocked || self.password_blocked;
         let classify_ready = self.editable.is_some();
         let editable_ok = if cfg.general.editable_only {
@@ -755,7 +744,7 @@ impl<'a> DetectorState<'a> {
             self.publish_hidden();
             return hidden_poll_interval_ms(hard_blocked, self.editable);
         };
-        if !(app_ok && !hard_blocked && editable_ok && state_ready && !fullscreen) {
+        if !(app_ok && !hard_blocked && editable_ok && state_ready) {
             self.publish_hidden();
             return HIDDEN_POLL_MS;
         }
