@@ -5,6 +5,7 @@
 **[下载最新版](https://github.com/xzb2027/jianshi/releases/latest)** · 安装包 `Jianshi_v2027.1.1_Setup.exe` / 绿色版 `Jianshi_v2027.1.1_Portable.zip`
 
 - **平台**：Windows 10/11 x64
+- **Code signing policy**：[签名政策（CODE_SIGNING_POLICY.md）](CODE_SIGNING_POLICY.md)
 - **技术栈**：Rust + Win32 原生控件 + GDI+ 分层窗口，单文件 exe
 - **界面**：原生 Win32 三页签设置窗口，浅 / 深双组实时预览
 - **数据**：`%APPDATA%\简示`（配置 / 日志 / 崩溃记录）
