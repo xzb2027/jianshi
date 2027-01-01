@@ -198,4 +198,3 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -CheckOnly
 - **简聊** — 轻量、本地的 Windows / Android AI 对话助手：[xzb2027/jianliao](https://github.com/xzb2027/jianliao)
 - **简压** — Windows 本地压缩 / 解压工具（7-Zip 内核 + WPF 界面）：[xzb2027/jianya](https://github.com/xzb2027/jianya)
 - **UWF 系统保护控制台** — Windows 11 LTSC 统一写入筛选器（UWF）图形控制台：[xzb2027/uwfconsole](https://github.com/xzb2027/uwfconsole)
-- **MPV配置** — 轻量、好看的 Windows mpv 播放器配置包（悬浮控制条 + 快捷键 + 音频模式）：[xzb2027/mpv-config](https://github.com/xzb2027/mpv-config)
