@@ -5,7 +5,7 @@
 **[下载最新版](https://github.com/xzb2027/jianshi/releases/latest)** · 安装包 `Jianshi_v2027.1.1_Setup.exe` / 绿色版 `Jianshi_v2027.1.1_Portable.zip`
 
 - **平台**：Windows 10/11 x64
-- **Code signing policy**：[签名政策（CODE_SIGNING_POLICY.md）](CODE_SIGNING_POLICY.md)
+- **Windows 签名**：当前 Windows 产物未做 Authenticode 代码签名，SmartScreen 可能提示未知发布者。
 - **技术栈**：Rust + Win32 原生控件 + GDI+ 分层窗口，单文件 exe
 - **界面**：原生 Win32 三页签设置窗口，浅 / 深双组实时预览
 - **数据**：`%APPDATA%\简示`（配置 / 日志 / 崩溃记录）
@@ -120,14 +120,6 @@ level = "off"
 - 颜色、形状、尺寸写错时自动回退默认值并在日志中给出警告；`position` 只支持 `below` / `above`；旧版 `left` / `right` 回退为 `below`。
 - 手改配置后由托盘菜单「重载配置」生效，或在设置窗口点「保存」按标准模板重写。
 
-## 内部延迟口径
-
-- 统计范围：检测线程开始一拍（前台快照/分类/背景采样）并打时间戳 → 主 UI 线程完成悬浮窗位置/内容更新返回；只统计可见更新，隐藏更新不混入统计。
-- 同时记录“检测线程发布 → UI 更新完成”的排队+更新耗时，日志中的 `queue_avg_us` 即该项平均值。
-- 不含 DWM 合成与显示器扫描输出（物理显示端到端延迟无法由用户态软件保证）。
-- 每 100 个样本在 `debug` 日志输出 `latency samples=... avg_us=... p95_us=... max_us=... over4ms=... queue_avg_us=...`，超过 4ms 记录 `latency_over4ms` 警告。
-- 该指标不覆盖两次检测拍之间的等待时间（例如 UIA 异步返回、输入事件到达前的轮询间隔），不能单独等同于物理端到端延迟。
-
 ## 目录
 
 ```text
@@ -138,6 +130,7 @@ level = "off"
   build.ps1            一键校验、测试、编译、打包脚本
   installer.nsi        NSIS 安装脚本
   installer-assets/    安装向导品牌图（header.bmp / welcome.bmp）
+  docs/开发说明.md     开发说明与延迟统计口径
   docs/previews/       界面预览图
   assets/              图标源文件
   rust_indicator/      Rust 源码、Cargo 配置与 exe 图标资源
@@ -166,7 +159,8 @@ level = "off"
 | 单元测试 | 31 / 31 通过 | 配置模板回环、10 套方案套用/识别/对比度、旧配置迁移、缺 schema_version 的 v2 识别、TOML 特殊字符转义、颜色解析与对比度、sanitize、8 形状几何、文字光标几何、低对比描边判定、IME 状态解析、瞬时缺帧位置保持、内置黑名单与隐藏轮询间隔 |
 | 三态实机显示 | 通过 | 记事本内：中文蓝色三角、英文绿色箭头、CapsLock 纯白三角 + 聚焦环，白底带细描边，三者形状/颜色/环可区分 |
 | 非输入框隐藏 | 通过 | 桌面 / 任务栏 / 设置窗口 / 非输入应用均隐藏；回到记事本输入框恢复显示 |
-| 内部延迟实测 | 待复测 | 口径已修正为“检测拍开始 → UI 更新完成”且只统计可见更新，具体数值以实际 debug 日志为准 |
+
+内部延迟指标的统计口径见 [docs/开发说明.md](docs/开发说明.md)。
 
 ## 构建
 
