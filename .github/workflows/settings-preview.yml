@@ -129,6 +129,18 @@ jobs:
           }
           Click-Button $hwnd2 362
           Save-Window $hwnd2 "preview/14-advanced-dark.png"
+          # 交互验证：回常用页 -> 切换总开关 -> 保存；确认保存写盘且设置窗口关闭、进程仍存活
+          Click-Button $hwnd2 360
+          Click-Button $hwnd2 301
+          Click-Button $hwnd2 352
+          Start-Sleep -Milliseconds 1000
+          $alive = Get-Process -Id $p2.Id -ErrorAction SilentlyContinue
+          if (-not $alive -or $alive.HasExited) { throw "点击保存后进程异常退出" }
+          if ($alive.MainWindowHandle -ne [IntPtr]::Zero) { throw "点击保存后设置窗口未关闭" }
+          $cfg = Join-Path $env:APPDATA "简示\config.toml"
+          Write-Host "config exists=$(Test-Path -LiteralPath $cfg)"
+          if (-not (Test-Path -LiteralPath $cfg)) { throw "保存后未生成配置文件" }
+          Get-Content -LiteralPath $cfg -TotalCount 12 | ForEach-Object { Write-Host "CFG $_" }
           Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
           Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 1 -ErrorAction SilentlyContinue
           Get-Process jianshi -ErrorAction SilentlyContinue | Stop-Process -Force

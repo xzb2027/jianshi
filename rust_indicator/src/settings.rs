@@ -52,7 +52,7 @@ use crate::win_ctx::to_wide;
 
 const CLASS_NAME: PCWSTR = w!("JianshiSettingsWindow");
 const DROPDOWN_CLASS: PCWSTR = w!("JianshiSettingsDropdown");
-pub const APP_VERSION: &str = "2027.1.1";
+pub const APP_VERSION: &str = "2027.1.2";
 const WM_SETTINGS_RELOAD: u32 = WM_APP + 0x51;
 const WM_SETTINGS_COMBO_PICK: u32 = WM_APP + 0x52;
 const BASE_CLIENT_W: i32 = 720;
@@ -201,8 +201,8 @@ impl Theme {
                 text_muted: rgb(112, 112, 112),
                 accent: rgb(15, 108, 189),
                 accent_soft: rgb(229, 241, 251),
-                input_bg: rgb(255, 255, 255),
-                input_border: rgb(200, 200, 200),
+                input_bg: rgb(248, 248, 248),
+                input_border: rgb(196, 196, 196),
                 track_off: rgb(190, 190, 190),
                 switch_on: rgb(15, 108, 189),
                 knob: rgb(255, 255, 255),

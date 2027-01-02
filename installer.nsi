@@ -1,10 +1,10 @@
 ; 简示 安装脚本（NSIS 3 / Unicode）
-; 构建产物：dist\简示_v2027.1.1_安装包.exe
+; 构建产物：dist\简示_v2027.1.2_安装包.exe
 
 Unicode true
 
 !define APP_NAME "简示"
-!define APP_VERSION "2027.1.1"
+!define APP_VERSION "2027.1.2"
 !define APP_PUBLISHER "xzb2027"
 !define APP_EXE "简示.exe"
 !define APP_SRC_EXE "dist\build\jianshi.exe"
@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "2027.1.1.0"
+VIProductVersion "2027.1.2.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
