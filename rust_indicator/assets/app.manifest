@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Jianshi" version="2027.1.1.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="Jianshi" version="2027.1.2.0" processorArchitecture="*"/>
   <description>简示</description>
   <dependency>
     <dependentAssembly>
