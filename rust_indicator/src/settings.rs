@@ -2264,13 +2264,13 @@ fn create_controls(state: &mut SettingsState) -> Result<(), ()> {
         );
         push(
             TAB_ADVANCED,
-            b.label("排除列表（例如 foo.exe, bar.exe）", 38, 280, 644, 18, ID_LABEL_MUTED_BASE + 12),
+            b.label("排除列表（例如 foo.exe, bar.exe）", 38, 278, 644, 18, ID_LABEL_MUTED_BASE + 12),
         );
         c.exclude = b.edit(38, 298, 644, 30, ID_EXCLUDE);
         push(TAB_ADVANCED, c.exclude);
         push(
             TAB_ADVANCED,
-            b.label("白名单列表（仅“白名单”模式生效）", 38, 336, 644, 18, ID_LABEL_MUTED_BASE + 13),
+            b.label("白名单列表（仅“白名单”模式生效）", 38, 334, 644, 18, ID_LABEL_MUTED_BASE + 13),
         );
         c.allow = b.edit(38, 354, 644, 30, ID_ALLOW);
         push(TAB_ADVANCED, c.allow);
