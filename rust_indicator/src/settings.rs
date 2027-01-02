@@ -32,16 +32,16 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
     GetCursorPos, GetDlgCtrlID, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsDialogMessageW,
-    IsWindow, IsWindowVisible, LoadCursorW, MessageBoxW, PostMessageW, RegisterClassW, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    IsWindow, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, RegisterClassW,
+    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     BN_CLICKED, BS_OWNERDRAW, CREATESTRUCTW, EC_LEFTMARGIN, EC_RIGHTMARGIN, ES_AUTOHSCROLL,
-    GWLP_USERDATA, HMENU, IDC_ARROW, MB_ICONWARNING, MB_OK, MB_YESNO, MSG, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_CONTROLPARENT, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, MB_ICONWARNING, MB_OK, MB_YESNO, MSG,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SETICON,
+    WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_CONTROLPARENT,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::autostart;
@@ -2551,6 +2551,28 @@ unsafe fn fit_settings_window(
     (scale, rect.right - rect.left, rect.bottom - rect.top, mi.rcWork)
 }
 
+/// 设置窗口使用与托盘/主程序一致的应用图标（资源 ID 1），
+/// 否则自注册窗口类会显示系统默认的空白程序图标，和托盘图标对不上。
+fn apply_window_icon(hwnd: HWND) {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        if let Ok(icon) = LoadIconW(instance, PCWSTR(1 as _)) {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_BIG as usize),
+                LPARAM(icon.0 as isize),
+            );
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_SMALL as usize),
+                LPARAM(icon.0 as isize),
+            );
+        }
+    }
+}
+
 /// 打开设置窗口（单例）；主 UI 线程调用。
 pub fn open() {
     let existing = SETTINGS_HWND.load(Ordering::SeqCst);
@@ -2636,6 +2658,7 @@ pub fn open() {
     if hwnd.0.is_null() {
         return;
     }
+    apply_window_icon(hwnd);
     SETTINGS_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
