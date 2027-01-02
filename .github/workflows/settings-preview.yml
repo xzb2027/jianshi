@@ -35,7 +35,7 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public class Win32 {
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="FindWindowW")] public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
             [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
@@ -69,7 +69,7 @@ jobs:
             if (Test-Path preview/stderr.log) { Get-Content preview/stderr.log -Raw }
             Get-ChildItem -Recurse -Filter *.log | Select-Object -First 10 | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 50 }
           }
-          $hwnd = [Win32]::FindWindowW("JianshiSettingsWindow", $null)
+          $hwnd = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue).MainWindowHandle
           if ($hwnd -eq [IntPtr]::Zero) {
             Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host "窗口: [$($_.Id)] $($_.ProcessName) - $($_.MainWindowTitle)" }
             throw "未找到设置窗口"
