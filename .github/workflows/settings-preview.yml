@@ -1,0 +1,92 @@
+name: 设置页预览
+
+on:
+  push:
+    branches: ['settings-ui-polish']
+  workflow_dispatch:
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust（stable，MSVC 宿主）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: 缓存 Rust 依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_indicator -> target
+
+      - name: 构建调试版
+        shell: pwsh
+        run: cargo build --release --manifest-path rust_indicator/Cargo.toml
+
+      - name: 启动设置页并截图
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force preview | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Win32 {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+            [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          function Save-Window([IntPtr]$hwnd, [string]$outPath) {
+            $r = New-Object Win32+RECT
+            if (-not [Win32]::GetWindowRect($hwnd, [ref]$r)) { throw "GetWindowRect failed" }
+            $w = $r.Right - $r.Left
+            $h = $r.Bottom - $r.Top
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            $ok = [Win32]::PrintWindow($hwnd, $hdc, 2)
+            $g.ReleaseHdc($hdc)
+            $g.Dispose()
+            $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            Write-Host "saved $outPath ok=$ok ${w}x${h}"
+          }
+          $p = Start-Process -FilePath "rust_indicator\target\release\jianshi.exe" -ArgumentList "--settings" -PassThru
+          Start-Sleep -Seconds 3
+          $hwnd = [Win32]::FindWindowW("JianshiSettingsWindow", $null)
+          if ($hwnd -eq [IntPtr]::Zero) { throw "未找到设置窗口" }
+          [Win32]::ShowWindow($hwnd, 5) | Out-Null
+          [Win32]::SetForegroundWindow($hwnd) | Out-Null
+          Start-Sleep -Milliseconds 800
+          Save-Window $hwnd "preview/01-common.png"
+          $tab2 = [Win32]::GetDlgItem($hwnd, 361)
+          [Win32]::SendMessageW($tab2, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+          Start-Sleep -Milliseconds 800
+          Save-Window $hwnd "preview/02-look.png"
+          $shape = [Win32]::GetDlgItem($hwnd, 313)
+          [Win32]::SendMessageW($shape, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+          Start-Sleep -Milliseconds 800
+          $drop = [Win32]::FindWindowW("JianshiSettingsDropdown", $null)
+          Write-Host "dropdown hwnd=$drop"
+          if ($drop -ne [IntPtr]::Zero) { Save-Window $drop "preview/03-dropdown.png" }
+          $tab3 = [Win32]::GetDlgItem($hwnd, 362)
+          [Win32]::SendMessageW($tab3, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+          Start-Sleep -Milliseconds 800
+          Save-Window $hwnd "preview/04-advanced.png"
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Process jianshi -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: 上传预览截图
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-preview
+          path: preview/*.png
