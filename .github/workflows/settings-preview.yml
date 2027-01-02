@@ -1,0 +1,152 @@
+name: 设置页预览
+
+on:
+  push:
+    branches: ['settings-ui-polish']
+  workflow_dispatch:
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust（stable，MSVC 宿主）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: 缓存 Rust 依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_indicator -> target
+
+      - name: 构建发布版
+        shell: pwsh
+        run: cargo build --release --manifest-path rust_indicator/Cargo.toml
+
+      - name: 启动设置页并截图（浅色 + 深色）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force preview | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Win32 {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="FindWindowW")] public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+            [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          function Save-Window([IntPtr]$hwnd, [string]$outPath) {
+            $r = New-Object Win32+RECT
+            if (-not [Win32]::GetWindowRect($hwnd, [ref]$r)) { throw "GetWindowRect failed" }
+            $w = $r.Right - $r.Left
+            $h = $r.Bottom - $r.Top
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            $ok = [Win32]::PrintWindow($hwnd, $hdc, 2)
+            $g.ReleaseHdc($hdc)
+            $g.Dispose()
+            $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            Write-Host "saved $outPath ok=$ok ${w}x${h}"
+          }
+          function Start-Settings([string]$exe, [string]$tag) {
+            $p = Start-Process -FilePath $exe -ArgumentList "--settings" -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "preview/stdout-$tag.log" -RedirectStandardError "preview/stderr-$tag.log" -PassThru
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 250
+              $proc = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+              if ($proc -and $proc.MainWindowHandle -ne [IntPtr]::Zero) { return $proc }
+              if ($p.HasExited) { break }
+            }
+            Write-Host "进程未能显示窗口 code=$($p.ExitCode)"
+            if (Test-Path "preview/stdout-$tag.log") { Get-Content "preview/stdout-$tag.log" -Raw }
+            if (Test-Path "preview/stderr-$tag.log") { Get-Content "preview/stderr-$tag.log" -Raw }
+            throw "未找到设置窗口（$tag）"
+          }
+          function Click-Button([IntPtr]$hwnd, [int]$id) {
+            $btn = [Win32]::GetDlgItem($hwnd, $id)
+            if ($btn -eq [IntPtr]::Zero) { throw "控件不存在: $id" }
+            [Win32]::SendMessageW($btn, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            Start-Sleep -Milliseconds 500
+          }
+          $exe = (Resolve-Path "rust_indicator\target\release\jianshi.exe").Path
+          $personalize = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+
+          # 浅色模式
+          Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 1 -ErrorAction SilentlyContinue
+          $p1 = Start-Settings $exe "light"
+          $hwnd = $p1.MainWindowHandle
+          [Win32]::ShowWindow($hwnd, 5) | Out-Null
+          [Win32]::SetForegroundWindow($hwnd) | Out-Null
+          Start-Sleep -Milliseconds 700
+          Save-Window $hwnd "preview/01-common-light.png"
+          Click-Button $hwnd 361
+          Save-Window $hwnd "preview/02-look-light.png"
+          Click-Button $hwnd 313
+          $drop = [Win32]::FindWindowW("JianshiSettingsDropdown", $null)
+          Write-Host "light dropdown hwnd=$drop"
+          if ($drop -ne [IntPtr]::Zero) {
+            Save-Window $drop "preview/03-dropdown-light.png"
+            # 点击列表第 3 项（燕尾聚焦）：pad=6, item_h=32 -> y=6+2*32+16=86
+            $lp = [IntPtr]((86 -shl 16) -bor 60)
+            [Win32]::PostMessageW($drop, 0x0202, [IntPtr]::Zero, $lp) | Out-Null
+            Start-Sleep -Milliseconds 600
+          }
+          Save-Window $hwnd "preview/05-look-picked-light.png"
+          Click-Button $hwnd 362
+          Save-Window $hwnd "preview/04-advanced-light.png"
+          Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue
+
+          # 深色模式
+          Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 0 -ErrorAction SilentlyContinue
+          Start-Sleep -Milliseconds 500
+          $p2 = Start-Settings $exe "dark"
+          $hwnd2 = $p2.MainWindowHandle
+          [Win32]::ShowWindow($hwnd2, 5) | Out-Null
+          [Win32]::SetForegroundWindow($hwnd2) | Out-Null
+          Start-Sleep -Milliseconds 700
+          Save-Window $hwnd2 "preview/11-common-dark.png"
+          Click-Button $hwnd2 361
+          Save-Window $hwnd2 "preview/12-look-dark.png"
+          Click-Button $hwnd2 313
+          $drop2 = [Win32]::FindWindowW("JianshiSettingsDropdown", $null)
+          Write-Host "dark dropdown hwnd=$drop2"
+          if ($drop2 -ne [IntPtr]::Zero) {
+            Save-Window $drop2 "preview/13-dropdown-dark.png"
+            [Win32]::PostMessageW($drop2, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero) | Out-Null
+            Start-Sleep -Milliseconds 400
+          }
+          Click-Button $hwnd2 362
+          Save-Window $hwnd2 "preview/14-advanced-dark.png"
+          # 交互验证：回常用页 -> 切换总开关 -> 保存；确认保存写盘且设置窗口关闭、进程仍存活
+          Click-Button $hwnd2 360
+          Click-Button $hwnd2 301
+          Click-Button $hwnd2 352
+          Start-Sleep -Milliseconds 1000
+          $alive = Get-Process -Id $p2.Id -ErrorAction SilentlyContinue
+          if (-not $alive -or $alive.HasExited) { throw "点击保存后进程异常退出" }
+          if ($alive.MainWindowHandle -ne [IntPtr]::Zero) { throw "点击保存后设置窗口未关闭" }
+          $cfg = Join-Path $env:APPDATA "简示\config.toml"
+          Write-Host "config exists=$(Test-Path -LiteralPath $cfg)"
+          if (-not (Test-Path -LiteralPath $cfg)) { throw "保存后未生成配置文件" }
+          Get-Content -LiteralPath $cfg -TotalCount 12 | ForEach-Object { Write-Host "CFG $_" }
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 1 -ErrorAction SilentlyContinue
+          Get-Process jianshi -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: 上传预览截图
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-preview
+          path: preview/*.png
